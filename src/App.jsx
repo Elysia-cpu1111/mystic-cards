@@ -1,165 +1,170 @@
-import { useState, useEffect, useCallback, useRef } from 'react';
-import Scene3D from './components/Scene3D';
-import FortunePanel from './components/FortunePanel';
-import useGesture from './hooks/useGesture';
-import useAudio from './hooks/useAudio';
-import { CARDS, FORTUNE_DIMENSIONS, CRYSTAL_WHISPERS } from './data/cards';
-import './App.css';
+import { useCallback, useEffect, useReducer, useRef } from 'react'
+import Scene3D from './components/Scene3D'
+import FortunePanel from './components/FortunePanel'
+import useGesture from './hooks/useGesture'
+import useAudio from './hooks/useAudio'
+import { FORTUNE_DIMENSIONS, CRYSTAL_WHISPERS } from './data/cards'
+import { DECK, shuffleDeck } from './data/deck'
+import './App.css'
+
+const COLLECTION_KEY = 'crystal-collection'
+const cardIds = new Set(DECK.map(card => card.id))
+
+function getCollection() {
+  try {
+    const stored = JSON.parse(localStorage.getItem(COLLECTION_KEY))
+    if (Array.isArray(stored)) return [...new Set(stored.filter(id => cardIds.has(id)))]
+  } catch {
+    // Drawing is available when storage is disabled.
+  }
+  return []
+}
+
+function initialRound() {
+  return { phase: 'ready', remaining: shuffleDeck(), card: null, reading: null, collection: getCollection() }
+}
+
+function roundReducer(round, action) {
+  switch (action.type) {
+    case 'spin':
+      return round.phase === 'ready' ? { ...round, phase: 'spinning' } : round
+    case 'draw': {
+      if (round.phase !== 'spinning') return round
+      const [card, ...remaining] = round.remaining.length ? round.remaining : action.nextDeck
+      return { ...round, phase: 'revealing', card, remaining, reading: action.reading }
+    }
+    case 'reveal':
+      return round.phase === 'revealing'
+        ? { ...round, phase: 'reading', collection: [...new Set([...round.collection, round.card.id])] }
+        : round
+    case 'reset':
+      return round.phase === 'reading'
+        ? { ...round, phase: 'ready', card: null, reading: null }
+        : round
+    default:
+      return round
+  }
+}
+
+function pick(list) {
+  return list[Math.floor(Math.random() * list.length)]
+}
+
+const roundText = {
+  ready: '张开手掌或点击下方按钮，转动牌阵。',
+  spinning: '握拳或点击下方按钮，让牌阵停下并抽牌。',
+  revealing: '牌阵已停下，正在翻开你的牌。',
+  reading: '牌已翻开。',
+}
+
+const gestureText = {
+  Open_Palm: '已识别张掌',
+  Closed_Fist: '已识别握拳',
+  None: '等待手势',
+}
 
 export default function App() {
-  const { gesture, phase, error, videoRef, startCamera } = useGesture();
-  const audio = useAudio();
-  const [speedMultiplier, setSpeedMultiplier] = useState(1);
-  const [facingCard, setFacingCard] = useState(0);
-  const [revealedCard, setRevealedCard] = useState(null);
-  const [showFortune, setShowFortune] = useState(false);
-  const [openPalmDuration, setOpenPalmDuration] = useState(0);
-  const [drawnCard, setDrawnCard] = useState(null);
-  const palmStartRef = useRef(null);
+  const [round, dispatch] = useReducer(roundReducer, undefined, initialRound)
+  const spinButton = useRef(null)
+  const { playDraw, playReveal } = useAudio()
 
-  // Track open palm — instant max speed
+  const spin = useCallback(() => dispatch({ type: 'spin' }), [])
+  const draw = useCallback(() => dispatch({
+    type: 'draw',
+    nextDeck: shuffleDeck(),
+    reading: {
+      fortune: Object.fromEntries(FORTUNE_DIMENSIONS.map(dim => [dim, 3 + Math.floor(Math.random() * 3)])),
+      whisper: pick(CRYSTAL_WHISPERS),
+      lucky: {
+        number: 1 + Math.floor(Math.random() * 9),
+        color: pick(['银紫色', '深蓝色', '金橙色', '月白色', '星灰色']),
+        direction: pick(['东南', '西北', '正北', '西南', '正东']),
+      },
+    },
+  }), [])
+  const reveal = useCallback(() => dispatch({ type: 'reveal' }), [])
+  const handleGesture = useCallback(gesture => {
+    if (gesture === 'Open_Palm') spin()
+    if (gesture === 'Closed_Fist') draw()
+  }, [draw, spin])
+  const { phase: cameraPhase, gesture, error: cameraError, videoRef, startCamera, stopCamera } = useGesture(handleGesture)
+
   useEffect(() => {
-    if (gesture === 'Open_Palm') {
-      setSpeedMultiplier(6);  // 瞬间5倍速，牌转成虚影
-      setOpenPalmDuration(prev => prev + 0.1);
-    } else {
-      if (gesture !== 'Closed_Fist') {
-        setSpeedMultiplier(1);
-      }
+    try {
+      if (round.phase === 'revealing') playDraw()
+      if (round.phase === 'reading') playReveal()
+    } catch {
+      // Audio support is optional.
     }
-  }, [gesture]);
+  }, [round.phase, playDraw, playReveal])
 
-  // Handle fist = draw card
-  const drawRef = useRef(false);
   useEffect(() => {
-    if (gesture === 'Closed_Fist' && !drawRef.current && revealedCard === null && phase === 'active') {
-      drawRef.current = true;
-      setRevealedCard(facingCard);
-      setDrawnCard(CARDS[facingCard]);
-      audio.playDraw();
+    if (round.phase !== 'reading') return
+    try {
+      localStorage.setItem(COLLECTION_KEY, JSON.stringify(round.collection))
+    } catch {
+      // Drawing is available when storage is disabled.
     }
-    if (gesture !== 'Closed_Fist') {
-      drawRef.current = false;
-    }
-  }, [gesture, facingCard, revealedCard, phase]);
+  }, [round.phase, round.collection])
 
-  // Card reveal done → show fortune
-  const handleRevealDone = useCallback(() => {
-    audio.playReveal();
-    setTimeout(() => {
-      setShowFortune(true);
-      audio.playWhisper();
-    }, 400);
-  }, []);
-
-  // Generate fortune ratings
-  const [fortune] = useState(() => {
-    const dims = {};
-    FORTUNE_DIMENSIONS.forEach(d => {
-      dims[d] = Math.floor(Math.random() * 3) + 3; // 3-5 stars
-    });
-    return dims;
-  });
-
-  const [crystalWhisper] = useState(() =>
-    CRYSTAL_WHISPERS[Math.floor(Math.random() * CRYSTAL_WHISPERS.length)]
-  );
-
-  const [luckyInfo] = useState(() => ({
-    number: Math.floor(Math.random() * 9) + 1,
-    color: ['银紫色', '深蓝色', '金橙色', '月白色', '星灰色'][Math.floor(Math.random() * 5)],
-    direction: ['东南', '西北', '正北', '西南', '正东'][Math.floor(Math.random() * 5)],
-  }));
-
-  // Reset
   function reset() {
-    setShowFortune(false);
-    setRevealedCard(null);
-    setDrawnCard(null);
-    setSpeedMultiplier(1);
-    setOpenPalmDuration(0);
+    dispatch({ type: 'reset' })
+    requestAnimationFrame(() => spinButton.current?.focus())
   }
 
+  const { phase, card, collection, reading } = round
+  const cameraOn = cameraPhase === 'active' || cameraPhase === 'loading'
+
   return (
-    <div className="app">
-      <Scene3D
-        speedMultiplier={speedMultiplier}
-        onCardFacing={setFacingCard}
-        revealedCard={revealedCard}
-        onRevealDone={handleRevealDone}
-        openPalmDuration={openPalmDuration}
-      />
-
-      {/* ── 抽牌瞬间背景虚化 ── */}
-      {revealedCard !== null && !showFortune && (
-        <div className="draw-blur-overlay" />
-      )}
-
-      {/* ── Top HUD ── */}
-      <div className="hud-top">
-        <h1 className="title">紫 晶 谕 示</h1>
-        <div className="subtitle">Crystal Oracle</div>
-      </div>
-
-      {/* ── Gesture hint ── */}
-      <div className={`gesture-hint ${gesture === 'Open_Palm' ? 'active' : ''} ${revealedCard !== null ? 'hidden' : ''}`}>
-        {revealedCard !== null ? '' :
-          gesture === 'Open_Palm' ? '✦ 命运正在加速...' :
-          '✋ 张开手掌感受命运　✊ 握拳锁定命运'}
-      </div>
-
-      {/* ── Loading ── */}
-      {phase === 'loading' && (
-        <div className="loading-screen">
-          <div className="crystal-loader" />
-          <p className="loading-text">紫晶在低语...</p>
+    <main className="app">
+      <header className="app-header">
+        <div className="brand">
+          <span className="brand-icon" aria-hidden="true">✧</span>
+          <span>CRYSTAL ORACLE</span>
         </div>
-      )}
+        <span className="collected">已收集 <strong>{collection.length}</strong> / {DECK.length}</span>
+      </header>
 
-      {/* ── Ready ── */}
-      {phase === 'ready' && (
-        <div className="loading-screen">
-          <button className="start-btn" onClick={startCamera}>
-            <span className="btn-icon">🔮</span>
-            唤醒紫晶
-          </button>
-          <p className="btn-hint">命运需要你的目光</p>
+      <section className="experience" aria-labelledby="title">
+        <div className="experience-heading">
+          <h1 id="title">紫晶谕示</h1>
+          <p>78 张塔罗牌 · 12 张原创谕示牌</p>
         </div>
-      )}
 
-      {/* ── Error ── */}
-      {phase === 'error' && (
-        <div className="error-banner">
-          <p className="error-title">紫晶沉寂</p>
-          <p className="error-msg">{error}</p>
-          <button className="start-btn retry" onClick={startCamera}>重新唤醒</button>
+        <div className="stage">
+          <Scene3D spinning={phase === 'spinning'} drawnCard={card} onRevealDone={reveal} />
+          <div className="camera-corner">
+            <div className="camera-preview" hidden={cameraPhase !== 'active'}>
+              <video ref={videoRef} autoPlay playsInline muted aria-label="摄像头预览" />
+              <span aria-live="polite">{gestureText[gesture]}</span>
+            </div>
+            <button className="camera-button" type="button" onClick={cameraOn ? stopCamera : startCamera}>
+              {cameraPhase === 'loading' ? '取消开启' : cameraOn ? '关闭摄像头' : '开启摄像头'}
+            </button>
+          </div>
+          <p className="stage-error" role="status">
+            {cameraPhase === 'loading' ? '正在打开摄像头并载入手势模型…' : cameraError && !cameraOn ? cameraError : ''}
+          </p>
         </div>
-      )}
 
-      {/* ── Camera mini (active) ── */}
-      {phase === 'active' && (
-        <div className={`camera-mini ${revealedCard !== null ? 'dimmed' : ''}`}>
-          <video ref={el => { if (el && videoRef.current) { el.srcObject = videoRef.current.srcObject; } }} autoPlay playsInline muted className="cam-video" />
-          <div className={`gesture-badge ${gesture !== 'None' ? 'active' : ''}`}>
-            {gesture === 'Open_Palm' ? '✋ 感应中' :
-             gesture === 'Closed_Fist' ? '✊ 锁定' : '...'}
+        <div className="draw-controls">
+          <p role="status">{roundText[phase]}</p>
+          <div className="actions">
+            <button ref={spinButton} type="button" className="action-button" onClick={spin} disabled={phase !== 'ready'}>
+              <span aria-hidden="true">✋</span> 转动牌阵
+            </button>
+            <button type="button" className="action-button" onClick={draw} disabled={phase !== 'spinning'}>
+              <span aria-hidden="true">✊</span> 停止并抽牌
+            </button>
           </div>
         </div>
-      )}
+      </section>
 
-      {/* ── Fortune Panel ── */}
-      {showFortune && drawnCard && (
-        <FortunePanel
-          card={drawnCard}
-          fortune={fortune}
-          crystalWhisper={crystalWhisper}
-          luckyInfo={luckyInfo}
-          onClose={reset}
-        />
-      )}
+      <footer className="app-footer">Created by 恋</footer>
 
-      {/* ── Footer ── */}
-      <div className="footer">Created by 恋</div>
-    </div>
-  );
+      {phase === 'reading' && (
+        <FortunePanel card={card} reading={reading} onClose={reset} />
+      )}
+    </main>
+  )
 }

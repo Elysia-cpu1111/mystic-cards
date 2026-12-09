@@ -159,7 +159,7 @@ export default function useAudio() {
       initializedRef.current = true;
       startAmbient();
     }
-  }, []);
+  }, [startAmbient]);
 
   return { init, playChime, playDraw, playReveal, playWhisper, startAmbient };
 }

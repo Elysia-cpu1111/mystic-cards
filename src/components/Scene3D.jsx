@@ -1,155 +1,121 @@
 import { useEffect, useRef } from 'react';
 import * as THREE from 'three';
-import gsap from 'gsap';
-import { CARDS, drawCardBack, drawCardFront } from '../data/cards';
+import { drawCardBack } from '../data/cards';
+import { makeCardFace } from '../data/deck';
 
-const CARD_W = 2.4;
-const CARD_H = 3.6;
-const ORBIT_R = 5.5;
+const CARD_W = 1.68;
+const CARD_H = 2.52;
+const ORBIT_R = 4.25;
 const CARD_COUNT = 12;
 
-export default function Scene3D({
-  speedMultiplier,
-  onCardFacing,
-  revealedCard,
-  onRevealDone,
-  openPalmDuration,
-}) {
+function createBackTexture() {
+  const canvas = document.createElement('canvas');
+  canvas.width = 320;
+  canvas.height = 480;
+  drawCardBack(canvas.getContext('2d'), canvas.width, canvas.height, 11, '紫晶谕示');
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  return texture;
+}
+
+// ─── Crystal Orb Shader ───
+const orbVertexShader = `
+  varying vec3 vNormal;
+  varying vec3 vPosition;
+  varying vec2 vUv;
+  void main() {
+    vNormal = normalize(normalMatrix * normal);
+    vPosition = position;
+    vUv = uv;
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  }
+`;
+
+const orbFragmentShader = `
+  varying vec3 vNormal;
+  varying vec3 vPosition;
+  varying vec2 vUv;
+  uniform float uTime;
+  uniform float uIntensity;
+
+  // Simplex-like noise
+  float hash(vec3 p) {
+    float h = dot(p, vec3(127.1, 311.7, 74.7));
+    return fract(sin(h) * 43758.5453);
+  }
+
+  float noise(vec3 p) {
+    vec3 i = floor(p);
+    vec3 f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    return mix(
+      mix(mix(hash(i), hash(i + vec3(1,0,0)), f.x),
+          mix(hash(i + vec3(0,1,0)), hash(i + vec3(1,1,0)), f.x), f.y),
+      mix(mix(hash(i + vec3(0,0,1)), hash(i + vec3(1,0,1)), f.x),
+          mix(hash(i + vec3(0,1,1)), hash(i + vec3(1,1,1)), f.x), f.y), f.z);
+  }
+
+  float fbm(vec3 p) {
+    float v = 0.0, a = 0.5;
+    for (int i = 0; i < 4; i++) {
+      v += a * noise(p);
+      p *= 2.0;
+      a *= 0.5;
+    }
+    return v;
+  }
+
+  void main() {
+    // Fresnel
+    vec3 viewDir = normalize(vec3(0.0, 0.0, 1.0));
+    float fresnel = 1.0 - abs(dot(vNormal, viewDir));
+    fresnel = pow(fresnel, 2.5);
+
+    // Nebula pattern
+    vec3 p = vPosition * 3.0 + uTime * 0.15;
+    float nebula = fbm(p + vec3(0.0, uTime * 0.1, 0.0));
+    float nebula2 = fbm(p * 1.5 + vec3(uTime * 0.08, 0.0, 0.0));
+
+    // Colors
+    vec3 deepPurple = vec3(0.18, 0.0, 0.31);   // #2E004F
+    vec3 indigo = vec3(0.29, 0.0, 0.51);        // #4B0082
+    vec3 violet = vec3(0.48, 0.24, 1.0);        // #7A3CFF
+    vec3 lavender = vec3(0.72, 0.58, 0.96);     // #B794F4
+
+    vec3 nebulaColor = mix(deepPurple, violet, nebula * 1.2);
+    nebulaColor = mix(nebulaColor, lavender, nebula2 * 0.6);
+
+    // Edge glow
+    vec3 edgeColor = mix(violet, lavender, fresnel);
+    vec3 finalColor = mix(nebulaColor, edgeColor, fresnel * 0.7 + 0.15);
+
+    // Intensity pulse
+    float pulse = uIntensity * (1.0 + 0.15 * sin(uTime * 2.0));
+    finalColor *= 0.6 + pulse * 0.4;
+
+    // Alpha — semi-transparent crystal
+    float alpha = 0.55 + fresnel * 0.45;
+    alpha *= 0.7 + pulse * 0.3;
+
+    gl_FragColor = vec4(finalColor, alpha);
+  }
+`;
+
+
+
+export default function Scene3D({ spinning, drawnCard, onRevealDone }) {
   const containerRef = useRef(null);
-  const cleanupRef = useRef(null);
-  const speedRef = useRef(1);
-  const cardsRef = useRef([]);
-  const orbRef = useRef(null);
+  const spinningRef = useRef(false);
   const revealRef = useRef(null);
-  const particlesRef = useRef([]);
 
-  useEffect(() => { speedRef.current = speedMultiplier; }, [speedMultiplier]);
-
-  useEffect(() => {
-    if (revealedCard !== null && cardsRef.current.length > 0) {
-      const idx = revealedCard;
-      const cardObj = cardsRef.current[idx];
-      if (cardObj && !revealRef.current) {
-        revealRef.current = { cardIndex: idx, cardObj, phase: 'freeze', progress: 0 };
-      }
-    }
-  }, [revealedCard]);
+  useEffect(() => { spinningRef.current = spinning; }, [spinning]);
 
   useEffect(() => {
-    if (revealedCard === null && revealRef.current) {
-      revealRef.current = null;
-      refreshCardTextures();
-    }
-  }, [revealedCard]);
-
-  function createCardTexture(seed) {
-    const canvas = document.createElement('canvas');
-    canvas.width = 320;
-    canvas.height = 480;
-    const ctx = canvas.getContext('2d');
-    drawCardBack(ctx, canvas.width, canvas.height, seed);
-    return new THREE.CanvasTexture(canvas);
-  }
-
-  function createFrontTexture(seed) {
-    const canvas = document.createElement('canvas');
-    canvas.width = 320;
-    canvas.height = 480;
-    const ctx = canvas.getContext('2d');
-    drawCardFront(ctx, canvas.width, canvas.height, seed);
-    return new THREE.CanvasTexture(canvas);
-  }
-
-  function refreshCardTextures() {
-    cardsRef.current.forEach(cardObj => {
-      cardObj.material.map = cardObj.userData.backTex;
-      cardObj.material.needsUpdate = true;
-      cardObj.visible = true;
-    });
-  }
-
-  // ─── Crystal Orb Shader ───
-  const orbVertexShader = `
-    varying vec3 vNormal;
-    varying vec3 vPosition;
-    varying vec2 vUv;
-    void main() {
-      vNormal = normalize(normalMatrix * normal);
-      vPosition = position;
-      vUv = uv;
-      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-    }
-  `;
-
-  const orbFragmentShader = `
-    varying vec3 vNormal;
-    varying vec3 vPosition;
-    varying vec2 vUv;
-    uniform float uTime;
-    uniform float uIntensity;
-
-    // Simplex-like noise
-    float hash(vec3 p) {
-      float h = dot(p, vec3(127.1, 311.7, 74.7));
-      return fract(sin(h) * 43758.5453);
-    }
-
-    float noise(vec3 p) {
-      vec3 i = floor(p);
-      vec3 f = fract(p);
-      f = f * f * (3.0 - 2.0 * f);
-      return mix(
-        mix(mix(hash(i), hash(i + vec3(1,0,0)), f.x),
-            mix(hash(i + vec3(0,1,0)), hash(i + vec3(1,1,0)), f.x), f.y),
-        mix(mix(hash(i + vec3(0,0,1)), hash(i + vec3(1,0,1)), f.x),
-            mix(hash(i + vec3(0,1,1)), hash(i + vec3(1,1,1)), f.x), f.y), f.z);
-    }
-
-    float fbm(vec3 p) {
-      float v = 0.0, a = 0.5;
-      for (int i = 0; i < 4; i++) {
-        v += a * noise(p);
-        p *= 2.0;
-        a *= 0.5;
-      }
-      return v;
-    }
-
-    void main() {
-      // Fresnel
-      vec3 viewDir = normalize(vec3(0.0, 0.0, 1.0));
-      float fresnel = 1.0 - abs(dot(vNormal, viewDir));
-      fresnel = pow(fresnel, 2.5);
-
-      // Nebula pattern
-      vec3 p = vPosition * 3.0 + uTime * 0.15;
-      float nebula = fbm(p + vec3(0.0, uTime * 0.1, 0.0));
-      float nebula2 = fbm(p * 1.5 + vec3(uTime * 0.08, 0.0, 0.0));
-
-      // Colors
-      vec3 deepPurple = vec3(0.18, 0.0, 0.31);   // #2E004F
-      vec3 indigo = vec3(0.29, 0.0, 0.51);        // #4B0082
-      vec3 violet = vec3(0.48, 0.24, 1.0);        // #7A3CFF
-      vec3 lavender = vec3(0.72, 0.58, 0.96);     // #B794F4
-
-      vec3 nebulaColor = mix(deepPurple, violet, nebula * 1.2);
-      nebulaColor = mix(nebulaColor, lavender, nebula2 * 0.6);
-
-      // Edge glow
-      vec3 edgeColor = mix(violet, lavender, fresnel);
-      vec3 finalColor = mix(nebulaColor, edgeColor, fresnel * 0.7 + 0.15);
-
-      // Intensity pulse
-      float pulse = uIntensity * (1.0 + 0.15 * sin(uTime * 2.0));
-      finalColor *= 0.6 + pulse * 0.4;
-
-      // Alpha — semi-transparent crystal
-      float alpha = 0.55 + fresnel * 0.45;
-      alpha *= 0.7 + pulse * 0.3;
-
-      gl_FragColor = vec4(finalColor, alpha);
-    }
-  `;
+    revealRef.current = drawnCard ? { card: drawnCard, elapsed: 0 } : null;
+    if (!drawnCard || containerRef.current.dataset.fallback !== 'true') return;
+    const timer = setTimeout(onRevealDone, 300);
+    return () => clearTimeout(timer);
+  }, [drawnCard, onRevealDone]);
 
   // ─── Init Scene ───
   useEffect(() => {
@@ -157,18 +123,26 @@ export default function Scene3D({
     if (!container) return;
 
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color('#050010');
+
     scene.fog = new THREE.FogExp2('#050010', 0.00025);
 
     const camera = new THREE.PerspectiveCamera(55, container.clientWidth / container.clientHeight, 0.3, 30);
     camera.position.set(0, 2.0, 12);
     camera.lookAt(0, 0, 0);
 
-    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
-    renderer.setSize(container.clientWidth, container.clientHeight);
+    let renderer;
+    try {
+      renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+    } catch {
+      container.dataset.fallback = 'true';
+      return;
+    }
+    delete container.dataset.fallback;
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.2;
+    renderer.setClearColor(0x000000, 0);
+    renderer.domElement.setAttribute('aria-hidden', 'true');
     container.appendChild(renderer.domElement);
 
     // ─── Lighting ───
@@ -213,7 +187,6 @@ export default function Scene3D({
     const orb = new THREE.Mesh(orbGeo, orbMat);
     orb.position.y = 0.1;
     scene.add(orb);
-    orbRef.current = orb;
 
     // Orb outer glow (additive sphere)
     const orbGlowGeo = new THREE.SphereGeometry(0.7, 32, 32);
@@ -237,7 +210,6 @@ export default function Scene3D({
     scene.add(orbGlow);
 
     // ─── Orb floating particles ───
-    const orbParticlesGroup = new THREE.Group();
     const orbPartCount = 80;
     const orbPartGeo = new THREE.BufferGeometry();
     const orbPartPositions = new Float32Array(orbPartCount * 3);
@@ -256,7 +228,6 @@ export default function Scene3D({
     const orbParticles = new THREE.Points(orbPartGeo, orbPartMat);
     orbParticles.position.copy(orb.position);
     scene.add(orbParticles);
-    particlesRef.current = orbPartData;
 
     // ─── Ground glow ───
     const groundGeo = new THREE.PlaneGeometry(14, 14);
@@ -288,17 +259,17 @@ export default function Scene3D({
     // ─── 12 Orbiting Cards ───
     const cardGeo = new THREE.PlaneGeometry(CARD_W, CARD_H);
     const cards = [];
+    const backTexture = createBackTexture();
 
     for (let i = 0; i < CARD_COUNT; i++) {
       const baseAngle = (i / CARD_COUNT) * Math.PI * 2;
-      const yOffset = (i / CARD_COUNT) * 3.5 - 1.75;
+      const yOffset = Math.sin(baseAngle * 2) * 0.32;
 
-      const texture = createCardTexture(i);
-      const frontTex = createFrontTexture(i);
       // MeshBasicMaterial — 纹理不受场景灯光影响，画什么显示什么
       const mat = new THREE.MeshBasicMaterial({
-        map: texture,
+        map: backTexture,
         side: THREE.DoubleSide,
+        toneMapped: false,
       });
 
       const card = new THREE.Mesh(cardGeo, mat);
@@ -307,20 +278,13 @@ export default function Scene3D({
       card.position.z = Math.sin(baseAngle) * ORBIT_R;
       card.lookAt(0, yOffset, 0);
       card.userData = {
-        index: i,
         baseAngle,
         baseY: yOffset,
-        backTex: texture,
-        frontTex: frontTex,
-        selfRotSpeed: 0.1 + Math.random() * 0.2,
         floatOffset: Math.random() * Math.PI * 2,
-        tiltX: (Math.random() - 0.5) * 0.12,
-        tiltZ: (Math.random() - 0.5) * 0.08,
       };
       scene.add(card);
       cards.push(card);
     }
-    cardsRef.current = cards;
 
     // ─── Particle rings (3 rings at different heights) ───
     const rings = [];
@@ -352,25 +316,28 @@ export default function Scene3D({
     }
 
     const refs = { scene, camera, renderer, stars, orbMat, orbGlowMat, groundMat, rings, pillar, orb, orbGlow, orbParticles };
-    cleanupRef.current = refs;
 
-    // ─── Animation Loop ───
-    let disposed = false;
+    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const target = new THREE.Vector3();
+    const targetRotation = new THREE.Quaternion();
+    const turn = new THREE.Quaternion();
+    const vertical = new THREE.Vector3(0, 1, 0);
+    let orbit = Math.PI / 2;
+    let speed = 0;
+    let frame;
+    let previousTime;
+    let selected;
 
-    function animate() {
-      if (disposed) return;
-      requestAnimationFrame(animate);
-      const ref = cleanupRef.current;
-      if (!ref) return;
-
-      const time = performance.now() * 0.001;
-      const speed = speedRef.current;
-
-      // Dynamic rotation speed — faster when open palm held longer
-      const baseSpeed = 0.12;
-      const rotSpeed = baseSpeed + (speed - 1) * 2.0;
-      const orbIntensity = 0.5 + (speed - 1) * 0.4;
-
+    function animate(now) {
+      frame = requestAnimationFrame(animate);
+      const dt = previousTime === undefined ? 0 : Math.min((now - previousTime) / 1000, 0.05);
+      previousTime = now;
+      const time = now / 1000;
+      const ref = refs;
+      const active = spinningRef.current && !revealRef.current;
+      speed = active && !reducedMotion.matches ? THREE.MathUtils.lerp(speed, 2.2, 1 - Math.exp(-8 * dt)) : 0;
+      orbit = (orbit + speed * dt) % (Math.PI * 2);
+      const orbIntensity = active ? 1.5 : 0.7;
       // Update uniforms
       ref.orbMat.uniforms.uTime.value = time;
       ref.orbMat.uniforms.uIntensity.value = orbIntensity;
@@ -394,7 +361,7 @@ export default function Scene3D({
       ref.orb.rotation.x += 0.001 * speed;
 
       // Orb floating particles
-      const opData = particlesRef.current;
+      const opData = orbPartData;
       if (opData.length > 0) {
         const posArr = ref.orbParticles.geometry.attributes.position.array;
         for (let i = 0; i < opData.length; i++) {
@@ -415,121 +382,94 @@ export default function Scene3D({
         r.rotation.y += r.userData.rotSpeed * speed;
       });
 
-      // ─── Cards orbit ───
-      let facingCardIndex = -1;
-      let bestFacingDot = -1;
-
-      for (let i = 0; i < CARD_COUNT; i++) {
-        const card = cards[i];
-        const { baseAngle, baseY, selfRotSpeed, floatOffset, tiltX, tiltZ } = card.userData;
-
-        // Skip if being revealed
-        if (revealRef.current && revealRef.current.cardIndex === i) continue;
-
-        const newAngle = baseAngle + time * rotSpeed;
-        card.position.x = Math.cos(newAngle) * ORBIT_R;
-        card.position.z = Math.sin(newAngle) * ORBIT_R;
-        // Float
-        card.position.y = baseY + Math.sin(time * 1.5 + floatOffset) * 0.15;
-        card.lookAt(0, baseY, 0);
-        // Tilt
-        card.rotation.z += tiltX * 0.01;
-        card.rotation.x += tiltZ * 0.01;
-        // Self rotation (very subtle)
-        card.rotation.y += selfRotSpeed * 0.015;
-
-        const dot = card.position.z;
-        if (dot > bestFacingDot) {
-          bestFacingDot = dot;
-          facingCardIndex = i;
-        }
-      }
-
-      if (facingCardIndex >= 0 && onCardFacing) {
-        onCardFacing(facingCardIndex);
-      }
-
-      // ─── Card Reveal Animation ───
       const rv = revealRef.current;
-      if (rv) {
-        if (rv.phase === 'freeze') {
-          // Time-slowing freeze effect — card stops, glow builds
-          rv.progress += 0.02;
-          if (rv.progress >= 1) {
-            rv.phase = 'fly';
-            rv.progress = 0;
-            rv.startPos = rv.cardObj.position.clone();
-            rv.startQuat = rv.cardObj.quaternion.clone();
-          }
-        } else if (rv.phase === 'fly') {
-          rv.progress = Math.min(1, rv.progress + 0.025);
-          const t = easeOutCubic(rv.progress);
-          // Fly toward camera
-          const target = new THREE.Vector3(0, 0.3, 3.5);
-          rv.cardObj.position.lerpVectors(rv.startPos, target, t);
-          // Scale up
-          const s = 1 + t * 1.5;
-          rv.cardObj.scale.setScalar(s);
-          if (rv.progress >= 1) {
-            rv.phase = 'flip';
-            rv.progress = 0;
-          }
-        } else if (rv.phase === 'flip') {
-          rv.progress = Math.min(1, rv.progress + 0.03);
-          const t = easeInOutCubic(rv.progress);
-          rv.cardObj.rotation.y = t * Math.PI;
-          // Swap texture at halfway
-          if (t > 0.5 && rv.cardObj.material.map !== rv.cardObj.userData.frontTex) {
-            rv.cardObj.material.map = rv.cardObj.userData.frontTex;
-            rv.cardObj.material.needsUpdate = true;
-          }
-          if (rv.progress >= 1) {
-            rv.phase = 'done';
-            if (onRevealDone) onRevealDone();
-          }
+      if (selected && !rv) {
+        selected.card.material.map = backTexture;
+        selected.card.scale.setScalar(1);
+        selected.front.dispose();
+        selected = null;
+      }
+
+      let closest = cards[0];
+      let closestZ = -Infinity;
+      for (const card of cards) {
+        if (selected?.card === card) continue;
+        const { baseAngle, baseY, floatOffset } = card.userData;
+        const angle = baseAngle + orbit;
+        card.position.x = Math.cos(angle) * ORBIT_R;
+        card.position.z = Math.sin(angle) * ORBIT_R;
+        card.position.y = baseY + (active && !reducedMotion.matches ? Math.sin(orbit + floatOffset) * 0.10 : 0);
+        card.rotation.set(0, Math.PI / 2 - angle, 0);
+        if (card.position.z > closestZ) {
+          closest = card;
+          closestZ = card.position.z;
         }
       }
 
-      // Camera breath
-      ref.camera.position.x = Math.sin(time * 0.13) * 0.4;
-      ref.camera.position.y = 2.0 + Math.cos(time * 0.18) * 0.18;
-      ref.camera.lookAt(0, 0.15, 0);
+      if (rv && !selected) {
+        const front = new THREE.CanvasTexture(makeCardFace(rv.card));
+        front.colorSpace = THREE.SRGBColorSpace;
+        selected = { card: closest, front, start: closest.position.clone(), rotation: closest.quaternion.clone() };
+      }
+
+      if (rv && selected) {
+        const duration = reducedMotion.matches ? 0.12 : 0.86;
+        rv.elapsed = Math.min(duration, rv.elapsed + dt);
+        const progress = rv.elapsed / duration;
+        const fly = easeOutCubic(Math.min(1, progress * 1.75));
+        const flip = easeInOutCubic(Math.max(0, (progress - 0.39) / 0.61));
+        ref.camera.getWorldDirection(target).multiplyScalar(7).add(ref.camera.position);
+        targetRotation.copy(ref.camera.quaternion);
+        turn.setFromAxisAngle(vertical, (flip <= 0.5 ? flip : flip - 1) * Math.PI);
+        selected.card.position.lerpVectors(selected.start, target, fly);
+        selected.card.quaternion.slerpQuaternions(selected.rotation, targetRotation, fly).multiply(turn);
+        selected.card.scale.setScalar(1 + fly * 0.18);
+        if (flip > 0.5) selected.card.material.map = selected.front;
+        if (progress === 1 && !rv.done) {
+          rv.done = true;
+          onRevealDone();
+        }
+      }
 
       ref.renderer.render(ref.scene, ref.camera);
     }
-    animate();
 
     function onResize() {
-      if (disposed || !cleanupRef.current) return;
-      const { camera, renderer } = cleanupRef.current;
-      camera.aspect = container.clientWidth / container.clientHeight;
+      const width = Math.max(1, container.clientWidth);
+      const height = Math.max(1, container.clientHeight);
+      camera.aspect = width / height;
+      camera.fov = 55 - 13 * THREE.MathUtils.clamp(camera.aspect - 1, 0, 1);
+      camera.position.set(0, 2, Math.max(12, 10 / camera.aspect));
+      camera.lookAt(0, 0.15, 0);
       camera.updateProjectionMatrix();
-      renderer.setSize(container.clientWidth, container.clientHeight);
+      renderer.setSize(width, height);
     }
-    window.addEventListener('resize', onResize);
+    const resizeObserver = new ResizeObserver(onResize);
+    resizeObserver.observe(container);
+    onResize();
+    frame = requestAnimationFrame(animate);
 
     return () => {
-      disposed = true;
-      window.removeEventListener('resize', onResize);
-      if (container.contains(renderer.domElement)) container.removeChild(renderer.domElement);
+      cancelAnimationFrame(frame);
+      resizeObserver.disconnect();
+      renderer.domElement.remove();
+      selected?.front.dispose();
+      backTexture.dispose();
       renderer.dispose();
       scene.traverse(obj => {
-        if (obj.geometry) obj.geometry.dispose();
-        if (obj.material) {
-          if (obj.material.uniforms) {
-            Object.values(obj.material.uniforms).forEach(u => {
-              if (u.value && u.value.isTexture) u.value.dispose();
-            });
-          }
-          if (obj.material.map) obj.material.map.dispose();
-          obj.material.dispose();
-        }
+        obj.geometry?.dispose();
+        obj.material?.dispose();
       });
-      cleanupRef.current = null;
     };
-  }, []);
+  }, [onRevealDone]);
 
-  return <div ref={containerRef} className="scene-container" />;
+  return (
+    <div ref={containerRef} className="scene-container" aria-hidden="true">
+      <div className={'fallback-orbit' + (spinning ? ' spinning' : '')}>
+        {Array.from({ length: 8 }, (_, i) => <span key={i} style={{ '--angle': i * 45 + 'deg' }}>✧</span>)}
+      </div>
+    </div>
+  );
 }
 
 function easeOutCubic(t) { return 1 - Math.pow(1 - t, 3); }

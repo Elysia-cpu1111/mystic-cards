@@ -1,145 +1,63 @@
-import { useState, useEffect } from 'react';
-import { FORTUNE_DIMENSIONS } from '../data/cards';
+import { useEffect, useRef, useState } from 'react'
+import { FORTUNE_DIMENSIONS } from '../data/cards'
+import { makeCardFace } from '../data/deck'
 
-export default function FortunePanel({ card, fortune, crystalWhisper, luckyInfo, onClose }) {
-  const [showOracle, setShowOracle] = useState(false);
-  const [showDimensions, setShowDimensions] = useState(false);
-  const [showCrystal, setShowCrystal] = useState(false);
-  const [showLucky, setShowLucky] = useState(false);
-  const [showClose, setShowClose] = useState(false);
+export default function FortunePanel({ card, reading, onClose }) {
+  const dialog = useRef(null)
+  const face = useRef(null)
+  const [shareMessage, setShareMessage] = useState('')
+  const { fortune, lucky, whisper } = reading
 
   useEffect(() => {
-    const t1 = setTimeout(() => setShowOracle(true), 300);
-    const t2 = setTimeout(() => setShowDimensions(true), 1200);
-    const t3 = setTimeout(() => setShowCrystal(true), 2000);
-    const t4 = setTimeout(() => setShowLucky(true), 2600);
-    const t5 = setTimeout(() => setShowClose(true), 3200);
-    return () => { clearTimeout(t1); clearTimeout(t2); clearTimeout(t3); clearTimeout(t4); clearTimeout(t5); };
-  }, []);
+    const panel = dialog.current
+    makeCardFace(card, face.current)
+    panel.showModal()
+    return () => panel.close()
+  }, [card])
 
-  // Save to collection
-  useEffect(() => {
+  async function share() {
+    const text = ['紫晶谕示 · ' + card.name, '「' + card.oracle + '」', card.explanation].join('\n')
     try {
-      const key = 'crystal-collection';
-      const raw = localStorage.getItem(key);
-      const coll = raw ? JSON.parse(raw) : [];
-      if (!coll.includes(card.id)) {
-        coll.push(card.id);
-        localStorage.setItem(key, JSON.stringify(coll));
+      if (navigator.share) {
+        await navigator.share({ title: '紫晶谕示', text })
+      } else {
+        await navigator.clipboard.writeText(text)
+        setShareMessage('已复制到剪贴板。')
       }
-    } catch {}
-  }, []);
-
-  function shareResult() {
-    const text = `🔮 紫晶谕示 · ${card.name}\n「${card.oracle}」\n今日运势：${Object.entries(fortune).map(([k,v]) => `${k} ${'★'.repeat(v)}${'☆'.repeat(5-v)}`).join(' · ')}\n—— Crystal Oracle`;
-    if (navigator.share) {
-      navigator.share({ title: '紫晶谕示', text });
-    } else {
-      navigator.clipboard.writeText(text).then(() => {
-        alert('谕示已复制到剪贴板 ✦');
-      });
+    } catch (err) {
+      if (err.name !== 'AbortError') setShareMessage('分享失败，请重试。')
     }
   }
 
-  const starRating = (val) => '★'.repeat(val) + '☆'.repeat(5 - val);
-
   return (
-    <div className="fortune-overlay" onClick={onClose}>
-      <div className="fortune-panel" onClick={e => e.stopPropagation()}>
-
-        {/* Close button */}
-        {showClose && (
-          <button className="fortune-close" onClick={onClose}>✕</button>
-        )}
-
-        {/* Card name */}
-        <div className={`fortune-card-name ${showOracle ? 'visible' : ''}`}>
-          {card.symbol} {card.name}
+    <dialog ref={dialog} className="fortune-panel" aria-labelledby="card-name"
+      onCancel={event => { event.preventDefault(); onClose() }}>
+      <div className="reading-layout">
+        <div className="reading-art">
+          <canvas ref={face} role="img" aria-label={card.name + '牌面插画'} />
         </div>
-
-        {/* Oracle text — types in */}
-        {showOracle && (
-          <div className="fortune-oracle">
-            <span className="oracle-quote">「</span>
-            {card.oracle}
-            <span className="oracle-quote">」</span>
-          </div>
-        )}
-
-        {/* Explanation */}
-        {showOracle && (
-          <div className="fortune-explanation" style={{ animationDelay: '0.4s' }}>
-            {card.explanation}
-          </div>
-        )}
-
-        {/* Divider */}
-        {showDimensions && <div className="fortune-divider" />}
-
-        {/* Fortune dimensions */}
-        <div className={`fortune-dimensions ${showDimensions ? 'visible' : ''}`}>
-          <div className="dimensions-title">今日运势</div>
-          <div className="dimensions-grid">
+        <div className="reading-content">
+          <p className="reading-group">{card.group}</p>
+          <h2 id="card-name">{card.name}</h2>
+          <blockquote>「{card.oracle}」</blockquote>
+          <p className="reading-explanation">{card.explanation}</p>
+          <dl className="fortune-dimensions" aria-label="今日运势">
             {FORTUNE_DIMENSIONS.map(dim => (
-              <div key={dim} className="dimension-row">
-                <span className="dim-label">{dim}</span>
-                <span className="dim-stars">{starRating(fortune[dim])}</span>
+              <div key={dim}>
+                <dt>{dim}</dt>
+                <dd aria-label={fortune[dim] + ' 星，共 5 星'}>{'★'.repeat(fortune[dim])}{'☆'.repeat(5 - fortune[dim])}</dd>
               </div>
             ))}
+          </dl>
+          <p className="reading-whisper">{whisper}</p>
+          <p className="reading-lucky">幸运数字 {lucky.number} · {lucky.color} · {lucky.direction}</p>
+          <div className="reading-actions">
+            <button type="button" className="action-button" onClick={onClose}>再抽一张</button>
+            <button type="button" className="camera-button" onClick={share}>分享谕示</button>
           </div>
+          <span className="share-message" role="status">{shareMessage}</span>
         </div>
-
-        {/* Crystal whisper */}
-        {showCrystal && (
-          <div className="crystal-whisper">
-            <span className="crystal-icon">🔮</span>
-            <span>{crystalWhisper}</span>
-          </div>
-        )}
-
-        {/* Lucky info */}
-        {showLucky && (
-          <div className="lucky-info">
-            <span className="lucky-item">✦ 幸运数字：{luckyInfo.number}</span>
-            <span className="lucky-sep">·</span>
-            <span className="lucky-item">幸运色：{luckyInfo.color}</span>
-            <span className="lucky-sep">·</span>
-            <span className="lucky-item">幸运方向：{luckyInfo.direction}</span>
-          </div>
-        )}
-
-        {/* Collection count */}
-        {showLucky && <CollectionBadge />}
-
-        {/* Buttons */}
-        {showClose && (
-          <div className="fortune-buttons">
-            <button className="fortune-btn secondary" onClick={shareResult}>
-              ✦ 分享谕示
-            </button>
-            <button className="fortune-btn primary" onClick={onClose}>
-              闭上双眼
-            </button>
-          </div>
-        )}
       </div>
-    </div>
-  );
-}
-
-function CollectionBadge() {
-  const [count, setCount] = useState(0);
-  useEffect(() => {
-    try {
-      const raw = localStorage.getItem('crystal-collection');
-      const coll = raw ? JSON.parse(raw) : [];
-      setCount(coll.length);
-    } catch {}
-  }, []);
-  if (count === 0) return null;
-  return (
-    <div className="collection-badge">
-      已发现 {count} / 12 张谕示牌
-    </div>
-  );
+    </dialog>
+  )
 }
