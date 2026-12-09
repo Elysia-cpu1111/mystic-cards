@@ -713,106 +713,28 @@ function drawBackWheel(ctx, w, h, cx, cy) {
   }
 }
 
-export function drawCardFront(ctx, w, h, cardId) {
-  const card = CARDS[cardId];
-  ctx.save();
-
-  // 正面深紫背景
-  const bg = ctx.createRadialGradient(w / 2, h / 2, 0, w / 2, h / 2, w * 0.8);
-  bg.addColorStop(0, '#2a1050');
-  bg.addColorStop(0.7, '#150830');
-  bg.addColorStop(1, '#0a0020');
-  ctx.fillStyle = bg;
-  ctx.fillRect(0, 0, w, h);
-
-  // 金边框
-  ctx.strokeStyle = '#c9a0ff40';
-  ctx.lineWidth = 2.5;
-  ctx.roundRect(8, 8, w - 16, h - 16, 14);
-  ctx.stroke();
-  ctx.strokeStyle = '#7b4fbf25';
-  ctx.lineWidth = 1;
-  ctx.roundRect(14, 14, w - 28, h - 28, 12);
-  ctx.stroke();
-
-  // ─── 插画区 (上半部分) ───
-  ctx.save();
-  ctx.beginPath();
-  ctx.roundRect(24, 24, w - 48, h * 0.45, 10);
-  ctx.clip();
-  drawIllustration(ctx, w, h, cardId);
-  ctx.restore();
-
-  // 插画区边框
-  ctx.strokeStyle = '#c9a0ff20';
-  ctx.lineWidth = 1;
-  ctx.roundRect(24, 24, w - 48, h * 0.45, 10);
-  ctx.stroke();
-
-  // ─── 牌名 ───
-  ctx.fillStyle = '#ffd700';
-  ctx.font = 'bold 22px "Georgia", serif';
-  ctx.textAlign = 'center';
-  ctx.fillText(card.name, w / 2, h * 0.54 + 55);
-
-  // 符号
-  ctx.fillStyle = '#c9a0ff30';
-  ctx.font = '20px serif';
-  ctx.fillText(card.symbol, w / 2, h * 0.54 + 80);
-
-  // 分隔线
-  const dy = h * 0.54 + 95;
-  ctx.strokeStyle = '#c9a0ff20';
-  ctx.lineWidth = 0.7;
-  ctx.beginPath();
-  ctx.moveTo(w * 0.15, dy);
-  ctx.lineTo(w * 0.85, dy);
-  ctx.stroke();
-
-  // ─── 谕示 ───
-  ctx.fillStyle = '#e0d0ff';
-  ctx.font = '13px "Georgia", serif';
-  ctx.textAlign = 'center';
-  const maxWidth = w - 70;
-  const oracleLines = wrapText(ctx, card.oracle, maxWidth);
-  const startY = dy + 24;
-  oracleLines.forEach((line, i) => {
-    ctx.fillText(line, w / 2, startY + i * 20);
-  });
-
-  // ─── 解释
-  ctx.fillStyle = '#9b6fd4';
-  ctx.font = '11px "Georgia", serif';
-  const explLines = wrapText(ctx, card.explanation, maxWidth);
-  explLines.forEach((line, i) => {
-    ctx.fillText(line, w / 2, startY + oracleLines.length * 20 + 16 + i * 18);
-  });
-
-  ctx.restore();
-}
-
-// ─── 插画绘制 — 每种牌独立画面 ───
-function drawIllustration(ctx, w, h, id) {
+// 画在离屏画布上，作为谕示牌的旧画叠层。
+export function drawOracleIllustration(ctx, w, h, id, random) {
   const cx = w / 2, cy = h * 0.25;
 
   switch (id) {
-    case 0: drawTraveler(ctx, w, h, cx, cy); break;
+    case 0: drawTraveler(ctx, w, h, cx, cy, random); break;
     case 1: drawMoonShadow(ctx, w, h, cx, cy); break;
-    case 2: drawStarFire(ctx, w, h, cx, cy); break;
-    case 3: drawDeepSea(ctx, w, h, cx, cy); break;
+    case 2: drawStarFire(ctx, w, h, cx, cy, random); break;
+    case 3: drawDeepSea(ctx, w, h, cx, cy, random); break;
     case 4: drawCrownIllus(ctx, w, h, cx, cy); break;
     case 5: drawThorns(ctx, w, h, cx, cy); break;
-    case 6: drawClockIllus(ctx, w, h, cx, cy); break;
+    case 6: drawClockIllus(ctx, w, h, cx, cy, random); break;
     case 7: drawScales(ctx, w, h, cx, cy); break;
-    case 8: drawButterfly(ctx, w, h, cx, cy); break;
+    case 8: drawButterfly(ctx, w, h, cx, cy, random); break;
     case 9: drawMirrorIllus(ctx, w, h, cx, cy); break;
-    case 10: drawLighthouse(ctx, w, h, cx, cy); break;
+    case 10: drawLighthouse(ctx, w, h, cx, cy, random); break;
     case 11: drawWheel(ctx, w, h, cx, cy); break;
   }
 }
 
 // ─── 0: 旅者 — 暮色旷野中孤独身影 ───
-function drawTraveler(ctx, w, h, cx, cy) {
+function drawTraveler(ctx, w, h, cx, cy, random) {
   // 天空渐变
   const sky = ctx.createLinearGradient(0, 0, 0, h * 0.45);
   sky.addColorStop(0, '#1a0a40');
@@ -824,9 +746,9 @@ function drawTraveler(ctx, w, h, cx, cy) {
   // 星点
   ctx.fillStyle = '#ffffff60';
   for (let i = 0; i < 20; i++) {
-    const sx = Math.random() * w, sy = Math.random() * h * 0.35;
+    const sx = random() * w, sy = random() * h * 0.35;
     ctx.beginPath();
-    ctx.arc(sx, sy, 0.8 + Math.random() * 1.2, 0, Math.PI * 2);
+    ctx.arc(sx, sy, 0.8 + random() * 1.2, 0, Math.PI * 2);
     ctx.fill();
   }
 
@@ -927,7 +849,7 @@ function drawMoonShadow(ctx, w, h, cx, cy) {
 }
 
 // ─── 2: 星火 — 黑暗中诞生的火花 ───
-function drawStarFire(ctx, w, h, cx, cy) {
+function drawStarFire(ctx, w, h, cx, cy, random) {
   // 全黑背景
   ctx.fillStyle = '#050010';
   ctx.fillRect(0, 0, w, h * 0.45);
@@ -948,8 +870,8 @@ function drawStarFire(ctx, w, h, cx, cy) {
   ctx.strokeStyle = '#ffd70030';
   ctx.lineWidth = 0.8;
   for (let i = 0; i < 12; i++) {
-    const a = (i / 12) * Math.PI * 2 + (Math.random() - 0.5) * 0.3;
-    const len = 15 + Math.random() * 25;
+    const a = (i / 12) * Math.PI * 2 + (random() - 0.5) * 0.3;
+    const len = 15 + random() * 25;
     ctx.beginPath();
     ctx.moveTo(cx, cy);
     ctx.lineTo(cx + Math.cos(a) * len, cy + Math.sin(a) * len * 0.7);
@@ -958,18 +880,18 @@ function drawStarFire(ctx, w, h, cx, cy) {
 
   // 漂浮小火花
   for (let i = 0; i < 15; i++) {
-    const sx = cx + (Math.random() - 0.5) * 80;
-    const sy = cy + (Math.random() - 0.5) * 50;
-    const alpha = Math.random() * 0.4;
+    const sx = cx + (random() - 0.5) * 80;
+    const sy = cy + (random() - 0.5) * 50;
+    const alpha = random() * 0.4;
     ctx.fillStyle = `rgba(255, 200, 50, ${alpha})`;
     ctx.beginPath();
-    ctx.arc(sx, sy, Math.random() * 2.5, 0, Math.PI * 2);
+    ctx.arc(sx, sy, random() * 2.5, 0, Math.PI * 2);
     ctx.fill();
   }
 }
 
 // ─── 3: 深海 — 海底光柱与鲸影 ───
-function drawDeepSea(ctx, w, h, cx, cy) {
+function drawDeepSea(ctx, w, h, cx, cy, random) {
   // 深海渐变
   const sea = ctx.createLinearGradient(0, 0, 0, h * 0.45);
   sea.addColorStop(0, '#020818');
@@ -995,10 +917,10 @@ function drawDeepSea(ctx, w, h, cx, cy) {
   ctx.strokeStyle = '#4488ff15';
   ctx.lineWidth = 0.5;
   for (let i = 0; i < 10; i++) {
-    const bx = cx + (Math.random() - 0.5) * 60;
-    const by = Math.random() * h * 0.4;
+    const bx = cx + (random() - 0.5) * 60;
+    const by = random() * h * 0.4;
     ctx.beginPath();
-    ctx.arc(bx, by, 2 + Math.random() * 4, 0, Math.PI * 2);
+    ctx.arc(bx, by, 2 + random() * 4, 0, Math.PI * 2);
     ctx.stroke();
   }
 
@@ -1104,7 +1026,7 @@ function drawThorns(ctx, w, h, cx, cy) {
 }
 
 // ─── 6: 时钟 — 破碎钟面 ───
-function drawClockIllus(ctx, w, h, cx, cy) {
+function drawClockIllus(ctx, w, h, cx, cy, random) {
   ctx.fillStyle = '#0a0015';
   ctx.fillRect(0, 0, w, h * 0.45);
 
@@ -1156,8 +1078,8 @@ function drawClockIllus(ctx, w, h, cx, cy) {
   // 漂浮碎片
   ctx.fillStyle = '#c9a0ff15';
   for (let i = 0; i < 4; i++) {
-    const fx = cx + (Math.random() - 0.5) * 50;
-    const fy = cy + (Math.random() - 0.5) * 40;
+    const fx = cx + (random() - 0.5) * 50;
+    const fy = cy + (random() - 0.5) * 40;
     ctx.fillRect(fx, fy, 4, 2);
   }
 }
@@ -1218,7 +1140,7 @@ function drawScales(ctx, w, h, cx, cy) {
 }
 
 // ─── 8: 蝴蝶 — 破茧之蝶 ───
-function drawButterfly(ctx, w, h, cx, cy) {
+function drawButterfly(ctx, w, h, cx, cy, random) {
   // 渐变背景
   const sky = ctx.createRadialGradient(cx, cy - 5, 0, cx, cy - 5, 60);
   sky.addColorStop(0, '#2a1a40');
@@ -1260,8 +1182,8 @@ function drawButterfly(ctx, w, h, cx, cy) {
   // 粒子光点
   ctx.fillStyle = '#ffd70030';
   for (let i = 0; i < 8; i++) {
-    const px = cx + (Math.random() - 0.5) * 40;
-    const py = cy + (Math.random() - 0.5) * 35;
+    const px = cx + (random() - 0.5) * 40;
+    const py = cy + (random() - 0.5) * 35;
     ctx.beginPath();
     ctx.arc(px, py, 1.5, 0, Math.PI * 2);
     ctx.fill();
@@ -1309,7 +1231,7 @@ function drawMirrorIllus(ctx, w, h, cx, cy) {
 }
 
 // ─── 10: 灯塔 — 暴风雨中的灯塔 ───
-function drawLighthouse(ctx, w, h, cx, cy) {
+function drawLighthouse(ctx, w, h, cx, cy, random) {
   // 暴风雨天空
   const sky = ctx.createLinearGradient(0, 0, 0, h * 0.45);
   sky.addColorStop(0, '#050815');
@@ -1322,10 +1244,10 @@ function drawLighthouse(ctx, w, h, cx, cy) {
   ctx.strokeStyle = '#4488ff10';
   ctx.lineWidth = 0.5;
   for (let i = 0; i < 20; i++) {
-    const rx = Math.random() * w;
+    const rx = random() * w;
     ctx.beginPath();
-    ctx.moveTo(rx, Math.random() * h * 0.2);
-    ctx.lineTo(rx - 8, Math.random() * h * 0.2 + 20);
+    ctx.moveTo(rx, random() * h * 0.2);
+    ctx.lineTo(rx - 8, random() * h * 0.2 + 20);
     ctx.stroke();
   }
 
@@ -1424,26 +1346,4 @@ function drawWheel(ctx, w, h, cx, cy) {
   ctx.beginPath();
   ctx.arc(cx, cy, 45, 0, Math.PI * 2);
   ctx.fill();
-}
-
-// ═══════════════════════════════════════════════
-// 工具函数
-// ═══════════════════════════════════════════════
-
-function wrapText(ctx, text, maxWidth) {
-  const words = text.split('');
-  const lines = [];
-  let currentLine = '';
-  for (let i = 0; i < words.length; i++) {
-    const testLine = currentLine + words[i];
-    const metrics = ctx.measureText(testLine);
-    if (metrics.width > maxWidth && currentLine.length > 0) {
-      lines.push(currentLine);
-      currentLine = words[i];
-    } else {
-      currentLine = testLine;
-    }
-  }
-  if (currentLine) lines.push(currentLine);
-  return lines;
 }
