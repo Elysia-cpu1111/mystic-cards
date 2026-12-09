@@ -112,7 +112,7 @@ export const CRYSTAL_WHISPERS = [
 // 牌背 — 每张独立的明亮插画
 // ═══════════════════════════════════════════════
 
-export function drawCardBack(ctx, w, h, seed) {
+export function drawCardBack(ctx, w, h, seed, label) {
   ctx.save();
 
   // 统一模板背景 — 紫金渐变（比之前亮很多）
@@ -176,7 +176,7 @@ export function drawCardBack(ctx, w, h, seed) {
   // 底部牌名小字
   ctx.fillStyle = '#c9a0ff50';
   ctx.font = '10px serif';
-  ctx.fillText(CARDS[cardId].name, w / 2, h - 14);
+  ctx.fillText(label ?? CARDS[cardId].name, w / 2, h - 14);
 
   ctx.restore();
 }
@@ -185,7 +185,7 @@ export function drawCardBack(ctx, w, h, seed) {
 function drawBackIllustration(ctx, w, h, id) {
   const cx = w / 2, cy = h / 2 + 25;
   switch (id) {
-    case 0: drawBackTraveler(ctx, w, h, cx, cy); break;
+    case 0: drawBackTraveler(ctx, w, h, cx); break;
     case 1: drawBackMoon(ctx, w, h, cx, cy); break;
     case 2: drawBackStar(ctx, w, h, cx, cy); break;
     case 3: drawBackSea(ctx, w, h, cx, cy); break;
@@ -201,7 +201,7 @@ function drawBackIllustration(ctx, w, h, id) {
 }
 
 // ─── 0: 旅者牌背 — 旷野星空下的道路 ───
-function drawBackTraveler(ctx, w, h, cx, cy) {
+function drawBackTraveler(ctx, w, h, cx) {
   // 夜空
   const sky = ctx.createLinearGradient(0, 0, 0, h);
   sky.addColorStop(0, '#0d0530');
@@ -1429,19 +1429,6 @@ function drawWheel(ctx, w, h, cx, cy) {
 // ═══════════════════════════════════════════════
 // 工具函数
 // ═══════════════════════════════════════════════
-
-function mulberry32(a) {
-  return function () {
-    a |= 0; a = a + 0x6D2B79F5 | 0;
-    let t = Math.imul(a ^ a >>> 15, 1 | a);
-    t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
-    return ((t ^ t >>> 14) >>> 0) / 4294967296;
-  };
-}
-
-function rnd(rng, min, max) {
-  return min + rng() * (max - min);
-}
 
 function wrapText(ctx, text, maxWidth) {
   const words = text.split('');
